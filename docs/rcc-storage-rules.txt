@@ -1,0 +1,22 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.email == 'anita@realcalm.com.au';
+    }
+
+    // All user files live under userFiles/{ownerId}/filename
+    match /userFiles/{ownerId}/{fileName} {
+
+      // Clients: only their own folder
+      allow read, write: if isSignedIn() && (
+        isAdmin() || ownerId == request.auth.uid
+      );
+    }
+  }
+}
