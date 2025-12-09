@@ -1,83 +1,103 @@
-# CalmShare – Architecture Notes
+CalmShare – Architecture Notes
 
-These notes describe the intended high-level architecture for the CalmShare platform.  
-They provide context for the developer before completing the formal Milestone 1 architecture deliverables.
+These notes describe the intended high-level architecture for the CalmShare platform.
 
-CalmShare is a secure, multi-tenant document-sharing web application intended for allied health providers.
-It is based on the internal Real Calm Connected (RCC) portal but must be redesigned for commercial use,
-organisational isolation, and role-based access control.
+CalmShare is a secure, multi-tenant document-sharing web application intended for allied health providers. It is based on the internal Real Calm Connected (RCC) portal but must be redesigned for commercial use, organisational isolation, and role-based access control.
 
----
+1. Multi-tenant structure (high level)
 
-## 🔹 1. Multi-Tenant Structure (High-Level)
+CalmShare must support multiple independent organisations ("tenants"), each with their own:
 
-CalmShare must support multiple **independent organisations** ("tenants"), each with their own:
+admin users
 
-- admin users  
-- client users  
-- documents  
-- branding  
-- settings  
+client users
+
+documents
+
+branding
+
+settings
 
 Data from one organisation must be completely invisible to all others.
 
-### Recommended top-level Firestore structure:
+Recommended top-level Firestore structure (example):
+
 organisations/{orgId}
-├── users/{uid}
-├── documents/{docId}
-├── uploads/{uploadId}
-└── settings/{settingsId}
+    users/{uid}
+    documents/{docId}
+    uploads/{uploadId}
+    settings/{settingsId}
 
-### Notes:
-- `orgId` is the primary scoping key for all reads/writes.
-- All queries in the UI must include `orgId`.
-- Users receive `orgId` via **Firebase Auth custom claims**.
-- Booking logic from RCC is not required and will be removed.
 
----
+Notes:
 
-## 🔹 2. Roles and Permissions
+orgId is the primary scoping key for all reads and writes.
 
-CalmShare uses two primary roles:
+All queries in the UI should include orgId.
 
-- **Admin**  
-  - Can see all documents within their organisation  
-  - Can manage settings  
-  - Can upload/download/delete any files  
-  - Can invite/manage users  
-  - Assigned manually or via Cloud Function
+Users receive orgId via Firebase Auth custom claims.
 
-- **Client**  
-  - Can only view or upload documents that they own  
-  - Cannot access other clients' files  
-  - Cannot change organisation settings  
+Booking logic from RCC is not required and will be removed.
 
-### User identity must be enforced by:
-- `request.auth.uid`
-- `request.auth.token.role`
-- `request.auth.token.orgId`
+2. Roles and permissions
 
----
+There are two main roles.
 
-## 🔹 3. Firebase Auth Custom Claims
+Admin
 
-When a user is created or added to an organisation, a Cloud Function sets:
+Can see all documents within their organisation.
 
-```json
+Can upload, download and delete any files in the organisation.
+
+Can manage organisation settings.
+
+Can invite and configure users.
+
+Assigned manually or via Cloud Function.
+
+Client
+
+Can only view or upload documents that they own.
+
+Cannot access other clients’ files.
+
+Cannot change organisation settings.
+
+User identity must be enforced by:
+
+request.auth.uid
+
+request.auth.token.role
+
+request.auth.token.orgId
+
+3. Firebase Auth custom claims
+
+When a user is created or added to an organisation, a Cloud Function sets claims similar to:
+
 {
   "orgId": "abc123",
-  "role": "admin" | "client"
+  "role": "admin"
 }
 
-Behaviour
+
+or:
+
+{
+  "orgId": "abc123",
+  "role": "client"
+}
+
+
+Behaviour:
 
 Claims are the source of truth for permissions.
 
 Claims are refreshed using getIdTokenResult(true) on login.
 
-The frontend should never trust Firestore fields like user.role or user.orgId.
+The frontend should never rely on Firestore fields like user.role or user.orgId.
 
-Firestore rules must always check:
+Firestore rules must always validate:
 
 request.auth.token.orgId
 
@@ -85,23 +105,23 @@ request.auth.token.role
 
 request.auth.uid
 
-Only backend code (Cloud Functions) can assign or modify roles or orgId.
+Only backend Cloud Functions can assign or modify orgId and role.
 
-Admins are the only users who can invite or configure users for their organisation.
+Admins are the only users allowed to invite or configure other users for their organisation.
 
-## 🔹 4. Firestore Security – High-Level Intent
+4. Firestore security – high level intent
 
 Security rules must enforce:
 
-✔ Organisation Isolation
+Organisation isolation
 
-Users can read/write only documents whose orgId matches their own claim.
+Users can read and write only documents whose orgId matches their own claim.
 
-No cross-organisation access in any query, read, list, or write operation.
+No cross-organisation access is allowed in any query, read, list or write operation.
 
-All collection access must require an explicit orgId check.
+All collection access must include an explicit orgId check.
 
-✔ Role-Based Access
+Role-based access
 
 Admin:
 
@@ -109,7 +129,7 @@ Full access to all documents within their organisation.
 
 Can manage organisation settings.
 
-Can upload/download/delete any files within the org.
+Can upload, download and delete any files in the organisation.
 
 Client:
 
@@ -117,9 +137,9 @@ Can only access documents where ownerUid == request.auth.uid.
 
 Cannot access organisation settings.
 
-Cannot view other clients' documents.
+Cannot view other clients’ documents.
 
-✔ Prevention of Privilege Escalation
+Prevention of privilege escalation
 
 Rules must block changes to protected fields such as:
 
@@ -129,17 +149,17 @@ role
 
 ownerUid
 
-any system-level fields that determine access
+any other system-level fields that determine access
 
-Rules must validate that:
+Rules should ensure, for example:
 
 request.resource.data.orgId == resource.data.orgId
 
-request.resource.data.role == resource.data.role (unless admin explicitly updating)
+request.resource.data.role == resource.data.role (except when explicitly updated by an admin)
 
-Clients cannot create or assign themselves admin roles.
+Clients must not be able to create or assign themselves admin roles.
 
-## 🔹 5. Storage Architecture
+5. Storage architecture
 
 Recommended folder structure:
 
@@ -148,55 +168,56 @@ Recommended folder structure:
 
 Storage rules must ensure:
 
-✔ Organisation Isolation
+Organisation isolation
 
-request.auth.token.orgId must match the folder-level {orgId}
+request.auth.token.orgId must match the folder-level {orgId}.
 
-No listing or reading outside the user’s organisation
+Users cannot list or read outside their organisation.
 
-✔ Role-Based Access
+Role-based access
 
-Admins may read/write across all user folders within their own organisation.
+Admins may read and write across all user folders within their own organisation.
 
-Clients may only read/write inside their personal user folder:
+Clients may only read and write inside their own user folder:
 
 /orgs/{orgId}/users/{request.auth.uid}/files/{fileId}
 
-✔ Safe Write Validation
+Safe write validation
 
 Rules must verify:
 
-The uploaded file path’s orgId matches the claim.
+The uploaded file path’s orgId matches the user’s claim.
 
-Clients cannot upload files into other users' folders.
+Clients cannot upload files into other users’ folders.
 
 Writes cannot override metadata belonging to another organisation.
 
-## 🔹 6. Code Modularisation Plan
+6. Code modularisation plan
 
-To support maintainability and multi-tenant design, the codebase should migrate to:
+The existing RCC code is monolithic (HTML and JS tightly coupled). CalmShare should be split into modules, for example:
 
 public/
-  ├── auth.js         (login, logout, token refresh, claim processing)
-  ├── db.js           (all Firestore queries + listeners)
-  ├── storage.js      (upload, download, delete logic)
-  ├── ui.js           (DOM manipulation, reusable components)
-  ├── config.js       (branding, org settings, environment)
-  └── index.html
+  auth.js        // login, logout, token refresh, claim handling
+  db.js          // all Firestore queries and listeners
+  storage.js     // upload, download, delete logic
+  ui.js          // DOM manipulation and reusable components
+  config.js      // branding, org settings, environment config
+  index.html
 
-Benefits
 
-Cleaner separation of concerns
+Benefits:
 
-Easier to maintain and scale
+Clear separation of concerns.
 
-Supports a SaaS/white-label model
+Easier to maintain and scale.
 
-Makes security boundaries clearer
+Supports a SaaS / white-label model.
 
-Supports future extension into React or another framework if needed
+Makes security boundaries clearer.
 
-## 🔹 7. Organisation Branding Layer
+Easier for future developers to onboard.
+
+7. Organisation branding layer
 
 Each organisation should be able to customise:
 
@@ -210,19 +231,20 @@ contact email
 
 optional welcome message
 
-Stored under:
+Suggested storage:
 
 organisations/{orgId}/settings
 
-Behaviour
 
-Branding loads immediately after login, based on the user’s orgId claim.
+Behaviour:
+
+Branding loads after login, based on the user’s orgId claim.
 
 Branding data updates UI elements dynamically (logo, colours, headings).
 
-No hard-coded organisation names or colours in the core code.
+Core code should not hard-code organisation names or colours.
 
-## 🔹 8. Removal of RCC-Specific Logic
+8. Removal of RCC-specific logic
 
 CalmShare must not include:
 
@@ -234,42 +256,46 @@ psychology-specific data flows
 
 RCC-specific UI elements or assumptions
 
-Notes
+Notes:
 
-Booking-related UI/code may still exist in the current codebase.
+Booking-related UI and code may still exist in the initial codebase.
 
 This code should be safely removed or refactored during development.
 
-The purpose of preserving it initially is to give context on existing patterns.
+The purpose of preserving it initially is to give the developer context on existing patterns.
 
-## 🔹 9. Development Workflow
+9. Development workflow
 
-All work must occur in the calmshare-dev Firebase project.
+All work is done in the calmshare-dev Firebase project.
 
-Developers should use branches + pull requests.
+The developer should use branches and pull requests for changes.
 
-Rules and architecture must be tested using the Firebase Emulator Suite.
+Firestore and Storage rules should be tested using the Firebase Emulator Suite where possible.
 
-No deployments will be made to a CalmShare production project until the architecture is approved.
+No deployments are made to a CalmShare production project until the architecture and rules are approved.
 
-RCC remains completely separate and is not accessed or modified.
+RCC remains completely separate and is not accessed or modified as part of CalmShare development.
 
-## 🔹 10. Goals for Milestone 1
+10. Goals for Milestone 1
 
-The deliverables for the first milestone:
+Milestone 1 should deliver:
 
-Multi-tenant Firestore structure
+A proposed multi-tenant Firestore structure.
 
-Draft Firestore rules (org isolation, roles, safe writes)
+Draft Firestore security rules:
 
-Draft Storage rules
+organisation isolation
 
-Custom claims strategy + Cloud Function approach
+admin vs client permissions
 
-Code modularisation plan
+safe update of protected fields
 
-SaaS-ready folder structure
+Draft Firebase Storage rules using the org / user / files folder structure.
 
-Short implementation roadmap for Milestone 2
+A documented custom claims strategy and Cloud Function approach.
 
-These architecture notes provide background and intent for those deliverables.
+A proposed code modularisation structure (auth, db, storage, ui, config).
+
+A short implementation roadmap for the main build (Milestone 2).
+
+These notes provide background and intent for those deliverables.
